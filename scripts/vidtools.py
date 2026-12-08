@@ -7,6 +7,9 @@ Stdlib only, Python 3.9+. Subcommands print plain text and exit 1 on failure:
   scenes      list scene-change timestamps (showinfo)
   sheet       write a tiled contact sheet (JPG)
   trim-black  cut leading and trailing black, re-encode, verify the duration
+  edit        trim (--start/--end), volume (--volume 2.5x|+6dB|50%|half), loudness target
+              (--target-lufs), fade in/out of video and audio; verifies the duration
+  loudness    print integrated loudness (LUFS) and sample peak (dBFS)
 
 ffmpeg is looked up at dependencies/ffmpeg/ffmpeg.exe beside the repo root,
 then on PATH. The `run` callable is injected so tests never start a process.
@@ -29,6 +32,10 @@ DEFAULT_SCORE = 0.5
 BLACK_RE = re.compile(
     r"black_start:([0-9.]+)(?:\s+black_end:([0-9.]+))?(?:\s+black_duration:([0-9.]+))?"
 )
+LUFS_RE = re.compile(r"^\s*I:\s*(-?[0-9.]+|-inf)\s+LUFS", re.M)
+PEAK_RE = re.compile(r"^\s*Peak:\s*(-?[0-9.]+|-inf)\s+dBFS", re.M)
+PEAK_CEILING_DB = -1.0  # dBFS: boosts never push the sample peak past this
+LIMIT = 0.89            # linear (-1 dBFS) limiter ceiling used after a boost
 SCENE_RE = re.compile(r"pts_time:([0-9]+(?:\.[0-9]+)?)")
 
 
@@ -102,6 +109,80 @@ def keep_range(segments, duration, start=None, end=None):
     if not (0 <= a < b <= duration):
         raise ValueError(f"invalid keep range {a:.3f}-{b:.3f} for duration {duration:.3f}")
     return a, b
+
+
+def parse_time(text):
+    """'90', '2:34', '8:25.5' or '1:02:03' to seconds."""
+    parts = text.strip().split(":")
+    if not 1 <= len(parts) <= 3:
+        raise ValueError(f"bad time: {text!r}")
+    try:
+        nums = [float(p) for p in parts]
+    except ValueError:
+        raise ValueError(f"bad time: {text!r}") from None
+    seconds = 0.0
+    for n in nums:
+        seconds = seconds * 60 + n
+    return seconds
+
+
+def parse_volume_db(text):
+    """'2.5x' (multiplier), '+6dB'/'-10dB', '50%' or 'half'/'double' to a gain in dB."""
+    t = text.strip().lower()
+    try:
+        if t == "half":
+            return 20 * math.log10(0.5)
+        if t == "double":
+            return 20 * math.log10(2)
+        if t.endswith("db"):
+            return float(t[:-2])
+        if t.endswith("x"):
+            factor = float(t[:-1])
+        elif t.endswith("%"):
+            factor = float(t[:-1]) / 100
+        else:
+            raise ValueError
+    except ValueError:
+        raise ValueError(f"bad volume {text!r}: use 2.5x, +6dB, -10dB, 50%, half or double") from None
+    if factor <= 0:
+        raise ValueError(f"bad volume {text!r}: must be above zero")
+    return 20 * math.log10(factor)
+
+
+def parse_loudness(stderr):
+    """Return (integrated LUFS, sample peak dBFS) from the last ebur128 summary, or None."""
+    lufs, peak = LUFS_RE.findall(stderr), PEAK_RE.findall(stderr)
+    if not lufs or not peak:
+        return None
+    return float(lufs[-1]), float(peak[-1])
+
+
+def gain_for_target(lufs, peak, target, ceiling=PEAK_CEILING_DB):
+    """dB of gain to reach `target` LUFS without the sample peak passing `ceiling` dBFS."""
+    return min(target - lufs, ceiling - peak)
+
+
+def audio_filter(gain_db=None, fade_in=None, fade_out=None, out_duration=None):
+    """Build the -af chain, or None when there is nothing to do. A boost adds a peak limiter."""
+    parts = []
+    if gain_db is not None and abs(gain_db) > 1e-9:
+        parts.append(f"volume={gain_db:.2f}dB")
+        if gain_db > 0:
+            parts.append(f"alimiter=limit={LIMIT}:level=disabled")
+    if fade_in:
+        parts.append(f"afade=t=in:st=0:d={fade_in:g}")
+    if fade_out:
+        parts.append(f"afade=t=out:st={out_duration - fade_out:.3f}:d={fade_out:g}")
+    return ",".join(parts) or None
+
+
+def video_filter(fade_in=None, fade_out=None, out_duration=None):
+    parts = []
+    if fade_in:
+        parts.append(f"fade=t=in:st=0:d={fade_in:g}")
+    if fade_out:
+        parts.append(f"fade=t=out:st={out_duration - fade_out:.3f}:d={fade_out:g}")
+    return ",".join(parts) or None
 
 
 def unique_path(path):
@@ -200,7 +281,83 @@ def cmd_trim_black(args, run, ffmpeg, ffprobe):
     return 0
 
 
+def measure_loudness(run, ffmpeg, video, start=None, end=None):
+    argv = [ffmpeg, "-hide_banner"]
+    if start is not None:
+        argv += ["-ss", f"{start:.3f}"]
+    if end is not None:
+        argv += ["-to", f"{end:.3f}"]
+    argv += ["-i", video, "-vn", "-af", "ebur128=peak=sample", "-f", "null", "-"]
+    res = run(argv)
+    if res.returncode != 0:
+        raise ToolError(f"loudness measure failed: {res.stderr.strip()[-300:]}")
+    found = parse_loudness(res.stderr)
+    if found is None:
+        raise ToolError("could not read loudness (no audio track?)")
+    return found
+
+
+def cmd_loudness(args, run, ffmpeg, ffprobe):
+    lufs, peak = measure_loudness(run, ffmpeg, args.video)
+    print(f"{lufs:.1f} LUFS  {peak:.1f} dBFS peak")
+    return 0
+
+
+def cmd_edit(args, run, ffmpeg, ffprobe):
+    if not ffprobe:
+        raise ToolError("ffprobe not found (dependencies/ffmpeg/ffprobe.exe or PATH)")
+    start = parse_time(args.start) if args.start else None
+    end = parse_time(args.end) if args.end else None
+    gain = parse_volume_db(args.volume) if args.volume else None
+    if gain is not None and args.target_lufs is not None:
+        raise ToolError("use --volume or --target-lufs, not both")
+    if not any([start is not None, end is not None, gain is not None, args.target_lufs is not None,
+                args.fade_in, args.fade_out]):
+        raise ToolError("nothing to do: give --start/--end, --volume, --target-lufs or --fade-in/--fade-out")
+    total = probe_duration(run, ffprobe, args.video)
+    a = start or 0.0
+    b = end if end is not None else total
+    if not (0 <= a < b <= total + DURATION_TOL):
+        raise ToolError(f"invalid range {a:.3f}-{b:.3f} for duration {total:.3f}")
+    trimmed = start is not None or end is not None
+    out_dur = b - a
+    if args.target_lufs is not None:
+        lufs, peak = measure_loudness(run, ffmpeg, args.video, start, end)
+        gain = gain_for_target(lufs, peak, args.target_lufs)
+        print(f"measured {lufs:.1f} LUFS, {peak:.1f} dBFS peak; applying {gain:+.1f} dB")
+    af = audio_filter(gain, args.fade_in, args.fade_out, out_dur)
+    vf = video_filter(args.fade_in, args.fade_out, out_dur)
+    out = unique_path(args.out)
+    argv = [ffmpeg, "-hide_banner", "-y"]
+    if trimmed:
+        argv += ["-ss", f"{a:.3f}", "-to", f"{b:.3f}"]
+    argv += ["-i", args.video]
+    if vf or trimmed:
+        argv += ["-c:v", "libx264", "-crf", "18", "-preset", "medium"]
+    else:
+        argv += ["-c:v", "copy"]
+    if vf:
+        argv += ["-vf", vf]
+    if af:
+        argv += ["-af", af, "-c:a", "aac", "-b:a", "192k"]
+    else:
+        argv += ["-c:a", "aac", "-b:a", "192k"] if trimmed else ["-c:a", "copy"]
+    argv.append(str(out))
+    res = run(argv)
+    if res.returncode != 0:
+        raise ToolError(f"edit failed: {res.stderr.strip()[-300:]}")
+    if not out.exists():
+        raise ToolError(f"output was not written: {out}")
+    got = probe_duration(run, ffprobe, out)
+    if abs(got - out_dur) > DURATION_TOL:
+        raise ToolError(f"duration mismatch: expected {out_dur:.3f}s, got {got:.3f}s")
+    print(f"{out} {got:.3f}s")
+    return 0
+
+
 COMMANDS = {
+    "edit": cmd_edit,
+    "loudness": cmd_loudness,
     "black": cmd_black,
     "scenes": cmd_scenes,
     "sheet": cmd_sheet,
@@ -234,6 +391,19 @@ def build_parser():
     p.add_argument("out")
     p.add_argument("--start", type=float, default=None)
     p.add_argument("--end", type=float, default=None)
+
+    p = sub.add_parser("edit", help="trim, change volume or loudness, fade in/out (video and audio)")
+    p.add_argument("video")
+    p.add_argument("out")
+    p.add_argument("--start", help="start time: seconds or m:ss or h:mm:ss")
+    p.add_argument("--end", help="end time, same formats")
+    p.add_argument("--volume", help="2.5x, +6dB, -10dB, 50%%, half or double (boosts get a peak limiter)")
+    p.add_argument("--target-lufs", type=float, help="measure, then gain to this loudness without clipping (e.g. -16)")
+    p.add_argument("--fade-in", type=float, help="seconds, from black and silence")
+    p.add_argument("--fade-out", type=float, help="seconds, to black and silence")
+
+    p = sub.add_parser("loudness", help="print integrated loudness (LUFS) and sample peak (dBFS)")
+    p.add_argument("video")
     return parser
 
 

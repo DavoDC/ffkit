@@ -29,7 +29,12 @@ python scripts/vidtools.py black input.mp4
 python scripts/vidtools.py scenes input.mp4 --after 30
 python scripts/vidtools.py sheet input.mp4 sheet.jpg --every 3
 python scripts/vidtools.py trim-black input.mp4 trimmed.mp4
+python scripts/vidtools.py edit in.mp4 out.mp4 --start 2:34 --end 8:25 --volume 2.5x --fade-out 2
+python scripts/vidtools.py edit in.mp4 out.mp4 --volume -10dB
+python scripts/vidtools.py edit in.mp4 out.mp4 --target-lufs -16
+python scripts/vidtools.py loudness in.mp4
 ```
+For any trim, volume change, loudness fix or fade request use `edit`, not hand-built ffmpeg. `--volume` takes `2.5x`, `+6dB`, `-10dB`, `50%`, `half`; "half as loud" to the ear is `-10dB`, half the amplitude is `-6dB`. Run `loudness` first when asked to go louder or quieter: it shows the headroom. Boosts add a limiter and `--target-lufs` caps gain at -1 dBFS peak, so neither clips. A volume-only edit copies the video; anything else re-encodes (x264 CRF 18).
 `black` prints `start end` lines, `scenes` prints times in seconds, and `sheet` and `trim-black` print the written path. Every command exits 1 on failure and never overwrites an existing file (it writes `name_1.ext`).
 
 **Tests:** run `python -m pytest -q` from the repo root. Tests are in `tests/` and inject every network and process boundary, so they make no real downloads.
@@ -39,7 +44,7 @@ python scripts/vidtools.py trim-black input.mp4 trimmed.mp4
 - `scripts/` - end-user tools (drag-and-drop launchers + PowerShell/Python)
 - `dependencies/ffmpeg/` - FFmpeg binary (gitignored, auto-downloaded on first run)
 - `scripts/ffkit_update.py` - non-blocking background updater (stale-while-revalidate); `python scripts/ffkit_update.py --status|--check|--run|--resolve`; tests in `tests/` (`python -m pytest -q`), every network/process boundary injected
-- `scripts/vidtools.py` - generic ffmpeg/ffprobe helper (`black`, `scenes`, `sheet`, `trim-black`); `run` injected, tests in `tests/test_vidtools.py`
+- `scripts/vidtools.py` - generic ffmpeg/ffprobe helper (`black`, `scenes`, `sheet`, `trim-black`, `edit`, `loudness`); `run` injected, tests in `tests/test_vidtools.py`
 - `data/state/` - updater state and lock (gitignored)
 - `data/logs/` - runtime logs from script runs
 - Project planning is kept privately by the maintainer, not in this repo (use GitHub issues for requests)

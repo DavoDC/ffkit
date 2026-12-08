@@ -276,3 +276,107 @@ def test_trim_black_exit_1_when_input_duration_unknown(tmp_path, capsys):
     fake = Fake(stderr="", probes=["N/A\n"])
     code, _ = run_main(["trim-black", "input.mp4", str(tmp_path / "c.mp4")], fake, capsys)
     assert code == 1
+
+
+# ---- edit / loudness --------------------------------------------------------
+
+EBUR128_STDERR = """\
+[Parsed_ebur128_0 @ 0000] t: 10.0 TARGET:-23 LUFS M: -50.0 S: -48.0 I: -47.5 LUFS LRA: 9.0 LU
+  Integrated loudness:
+    I:         -47.0 LUFS
+    Threshold: -57.4 LUFS
+
+  Sample peak:
+    Peak:      -29.6 dBFS
+"""
+
+
+@pytest.mark.parametrize("text,db", [
+    ("2.5x", 7.9588), ("+6dB", 6.0), ("-10db", -10.0), ("50%", -6.0206), ("half", -6.0206), ("1x", 0.0)])
+def test_parse_volume_db(text, db):
+    assert vt.parse_volume_db(text) == pytest.approx(db, abs=1e-3)
+
+
+@pytest.mark.parametrize("text", ["", "loud", "0x", "-5x", "0%"])
+def test_parse_volume_db_rejects_bad(text):
+    with pytest.raises(ValueError):
+        vt.parse_volume_db(text)
+
+
+@pytest.mark.parametrize("text,sec", [("90", 90.0), ("2:34", 154.0), ("8:25.5", 505.5), ("1:02:03", 3723.0)])
+def test_parse_time(text, sec):
+    assert vt.parse_time(text) == pytest.approx(sec)
+
+
+def test_parse_time_rejects_bad():
+    with pytest.raises(ValueError):
+        vt.parse_time("a:b")
+
+
+def test_parse_loudness_reads_last_summary():
+    assert vt.parse_loudness(EBUR128_STDERR) == (-47.0, -29.6)
+
+
+def test_parse_loudness_none_when_missing():
+    assert vt.parse_loudness("nothing here") is None
+
+
+def test_gain_for_target_lufs_caps_at_peak_ceiling():
+    # quiet clip: wants +31 dB to hit -16 LUFS but the peak at -29.6 allows +28.6 to reach -1 dBFS
+    assert vt.gain_for_target(-47.0, -29.6, -16.0, ceiling=-1.0) == pytest.approx(28.6)
+    assert vt.gain_for_target(-30.0, -10.0, -16.0, ceiling=-1.0) == pytest.approx(9.0)
+
+
+def test_audio_filter_chain_boost_adds_limiter_and_fade():
+    chain = vt.audio_filter(gain_db=18.0, fade_out=2.0, out_duration=100.0)
+    assert chain == "volume=18.00dB,alimiter=limit=0.89:level=disabled,afade=t=out:st=98.000:d=2"
+
+
+def test_audio_filter_cut_has_no_limiter_and_none_when_nothing():
+    assert vt.audio_filter(gain_db=-10.0) == "volume=-10.00dB"
+    assert vt.audio_filter() is None
+
+
+def test_edit_volume_only_copies_video(tmp_path, capsys):
+    fake = Fake(probes=["60.0\n", "60.0\n"])
+    out_path = tmp_path / "v.mp4"
+    code, out = run_main(["edit", "in.mp4", str(out_path), "--volume", "2.5x"], fake, capsys)
+    assert code == 0
+    enc = fake.calls[1]
+    assert enc[enc.index("-c:v") + 1] == "copy"
+    assert "volume=7.96dB" in enc[enc.index("-af") + 1]
+    assert "-ss" not in enc
+
+
+def test_edit_trim_fade_reencodes_and_fades_both(tmp_path, capsys):
+    fake = Fake(probes=["600.0\n", "351.0\n"])
+    out_path = tmp_path / "v.mp4"
+    code, out = run_main(["edit", "in.mp4", str(out_path), "--start", "2:34", "--end", "8:25",
+                          "--volume", "2.5x", "--fade-out", "2"], fake, capsys)
+    assert code == 0
+    enc = fake.calls[1]
+    assert enc[enc.index("-ss") + 1] == "154.000"
+    assert enc[enc.index("-to") + 1] == "505.000"
+    assert enc[enc.index("-c:v") + 1] == "libx264"
+    assert enc[enc.index("-vf") + 1] == "fade=t=out:st=349.000:d=2"
+    assert "afade=t=out:st=349.000:d=2" in enc[enc.index("-af") + 1]
+
+
+def test_edit_refuses_when_nothing_to_do(tmp_path, capsys):
+    code, out = run_main(["edit", "in.mp4", str(tmp_path / "v.mp4")], Fake(probes=["60.0\n"]), capsys)
+    assert code == 1
+
+
+def test_edit_target_lufs_measures_then_applies_gain(tmp_path, capsys):
+    fake = Fake(stderr=EBUR128_STDERR, probes=["60.0\n", "60.0\n"])
+    out_path = tmp_path / "v.mp4"
+    code, out = run_main(["edit", "in.mp4", str(out_path), "--target-lufs", "-16"], fake, capsys)
+    assert code == 0
+    af = [c for c in fake.calls if "-af" in c and "volume" in c[c.index("-af") + 1]][0]
+    assert "volume=28.60dB" in af[af.index("-af") + 1]
+
+
+def test_loudness_prints_lufs_and_peak(capsys):
+    code, out = run_main(["loudness", "in.mp4"], Fake(stderr=EBUR128_STDERR), capsys)
+    assert code == 0
+    assert "-47.0 LUFS" in out and "-29.6 dBFS" in out
