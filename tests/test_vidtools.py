@@ -47,7 +47,8 @@ class Fake:
         if args[0] == FFPROBE:
             return Result(0, self.probes.pop(0), "")
         if args[-1] != "-" and self.write:
-            Path(args[-1]).write_bytes(b"x" * 100)
+            target = args[-1] % 1 if "%d" in args[-1] else args[-1]
+            Path(target).write_bytes(b"x" * 100)
         return Result(self.rc, "", self.stderr)
 
 
@@ -212,7 +213,6 @@ def test_sheet_writes_tiled_jpg(tmp_path, capsys):
     assert str(out_path) in out
     argv = fake.calls[0]
     assert "fps=1/2,scale=240:-1,tile=3x2" in argv
-    assert argv[argv.index("-frames:v") + 1] == "1"
     assert argv[argv.index("-q:v") + 1] == "8"
 
 
