@@ -35,7 +35,7 @@ python scripts/vidtools.py edit in.mp4 out.mp4 --target-lufs -16
 python scripts/vidtools.py loudness in.mp4
 ```
 For any trim, volume change, loudness fix or fade request use `edit`, not hand-built ffmpeg. `--volume` takes `2.5x`, `+6dB`, `-10dB`, `50%`, `half`; "half as loud" to the ear is `-10dB`, half the amplitude is `-6dB`. Run `loudness` first when asked to go louder or quieter: it shows the headroom. Boosts add a limiter and `--target-lufs` caps gain at -1 dBFS peak, so neither clips. A volume-only edit copies the video; anything else re-encodes (x264 CRF 18).
-`black` prints `start end` lines, `scenes` prints times in seconds, and `sheet` and `trim-black` print the written path. Every command exits 1 on failure and never overwrites an existing file (it writes `name_1.ext`).
+`black` prints `start end` lines, `scenes` prints times in seconds, `sheet` prints one line per sheet (the given name, then `<stem>_p2`, `_p3`, ... so the whole video is covered, one sheet per 60 s at the defaults), and `trim-black` prints the written path. Every command exits 1 on failure and never overwrites an existing file (it writes `name_1.ext`).
 
 **Tests:** run `python -m pytest -q` from the repo root. Tests are in `tests/` and inject every network and process boundary, so they make no real downloads.
 

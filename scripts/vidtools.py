@@ -20,6 +20,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -244,16 +245,37 @@ def cmd_scenes(args, run, ffmpeg, ffprobe):
     return 0
 
 
+def _sheet_number(path):
+    digits = re.sub(r"\D", "", path.stem)
+    return int(digits) if digits else 0
+
+
 def cmd_sheet(args, run, ffmpeg, ffprobe):
-    out = unique_path(args.out)
-    res = run([ffmpeg, "-hide_banner", "-i", args.video,
-               "-vf", f"fps=1/{args.every:g},scale=240:-1,tile={args.cols}x{args.rows}",
-               "-frames:v", "1", "-q:v", "8", str(out)])
-    if res.returncode != 0:
-        raise ToolError(f"sheet failed: {res.stderr.strip()[-300:]}")
-    if not out.exists() or out.stat().st_size == 0:
-        raise ToolError(f"sheet was not written: {out}")
-    print(f"{out} {out.stat().st_size} bytes")
+    """One sheet per cols*rows tiles, so the whole video is covered.
+
+    Sheet 1 takes the given name, later ones `<stem>_p2<ext>`, `<stem>_p3<ext>`;
+    ffmpeg writes into a temp folder beside the output and each file is moved
+    to a unique path, so nothing existing is ever overwritten.
+    """
+    requested = Path(args.out)
+    requested.parent.mkdir(parents=True, exist_ok=True)
+    tmp = Path(tempfile.mkdtemp(prefix=".sheet-", dir=requested.parent))
+    try:
+        res = run([ffmpeg, "-hide_banner", "-i", args.video,
+                   "-vf", f"fps=1/{args.every:g},scale=240:-1,tile={args.cols}x{args.rows}",
+                   "-q:v", "8", str(tmp / f"p%d{requested.suffix}")])
+        if res.returncode != 0:
+            raise ToolError(f"sheet failed: {res.stderr.strip()[-300:]}")
+        parts = sorted((p for p in tmp.iterdir() if p.is_file() and p.stat().st_size > 0), key=_sheet_number)
+        if not parts:
+            raise ToolError(f"sheet was not written: {requested}")
+        for i, part in enumerate(parts, start=1):
+            name = requested if i == 1 else requested.with_name(f"{requested.stem}_p{i}{requested.suffix}")
+            dest = unique_path(name)
+            part.replace(dest)
+            print(f"{dest} {dest.stat().st_size} bytes")
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
     return 0
 
 

@@ -37,7 +37,7 @@ A generic command-line helper around `ffmpeg` and `ffprobe` for checking video a
 |---------|--------------|---------|
 | `black` | Lists black segments as `start end` lines (`--min-duration`, `--threshold`) | `python scripts/vidtools.py black input.mp4` |
 | `scenes` | Lists scene-change times in seconds (`--score`, `--after` skips early ones) | `python scripts/vidtools.py scenes input.mp4 --after 30` |
-| `sheet` | Writes a tiled contact sheet JPG (`--every`, `--cols`, `--rows`) | `python scripts/vidtools.py sheet input.mp4 sheet.jpg --every 3` |
+| `sheet` | Writes tiled contact sheet JPGs covering the whole video, one per `--cols` x `--rows` tiles (`sheet.jpg`, then `sheet_p2.jpg`, ...) and prints each path (`--every`, `--cols`, `--rows`) | `python scripts/vidtools.py sheet input.mp4 sheet.jpg --every 3` |
 | `trim-black` | Cuts leading and trailing black, re-encodes, checks the output length (`--start`, `--end` override) | `python scripts/vidtools.py trim-black input.mp4 trimmed.mp4` |
 | `edit` | One-shot trim, volume, loudness and fades: `--start`/`--end` (`2:34`), `--volume` (`2.5x`, `+6dB`, `50%`, `half`; boosts get a peak limiter so they do not clip), `--target-lufs -16` (measures, then gains without clipping), `--fade-in`/`--fade-out` (video to black and audio to silence). Volume-only edits copy the video untouched | `python scripts/vidtools.py edit in.mp4 out.mp4 --start 2:34 --end 8:25 --volume 2.5x --fade-out 2` |
 | `loudness` | Prints integrated loudness (LUFS) and sample peak (dBFS) | `python scripts/vidtools.py loudness input.mp4` |
