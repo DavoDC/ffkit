@@ -21,7 +21,7 @@ python scripts/ffkit_update.py --check
 python scripts/ffkit_update.py --run --force
 python scripts/ffkit_update.py --resolve
 ```
-`--status` has no side effects. `--check` starts the background updater if the last check is over 24 hours old. `--run` updates in the foreground, and `--force` ignores the 24 hour rule. `--resolve` prints the `ffmpeg.exe` path and triggers an update if stale. `--dir DIR` manages a different FFmpeg folder.
+`--status` has no side effects. `--check` starts the background updater if the last check is over 24 hours old. `--run` updates in the foreground, and `--force` ignores the 24 hour rule. `--resolve` prints the `ffmpeg.exe` path and triggers an update if stale. `--dir DIR` manages a different FFmpeg folder. `FFMPEG-Kit.ps1` (`Start-FreshnessCheck`) and `vidtools.py` (`freshen`) trigger the check on every run that uses the kit's own binary; it never blocks or fails a task.
 
 **Generic video helper (vidtools.py, Python 3.9+, stdlib only):**
 ```

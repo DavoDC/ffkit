@@ -60,6 +60,26 @@ def find_ffmpeg(repo_root=REPO_ROOT, which=shutil.which):
     return which("ffmpeg")
 
 
+def freshen(ffmpeg_path, repo_root=REPO_ROOT, resolver=None):
+    """Trigger ffkit's freshness check for the kit's own binary. Never blocks, never raises.
+
+    resolve(defer_to_exit=True) only reads the state file now; a stale binary gets a detached
+    updater at interpreter exit, after the task. A PATH ffmpeg is not ours to update.
+    """
+    try:
+        if not ffmpeg_path:
+            return
+        kit_dir = Path(repo_root) / "dependencies" / "ffmpeg"
+        if Path(ffmpeg_path).parent != kit_dir:
+            return
+        if resolver is None:
+            import ffkit_update
+            resolver = ffkit_update.resolve
+        resolver(kit_dir, defer_to_exit=True)
+    except Exception:
+        pass
+
+
 def find_ffprobe(repo_root=REPO_ROOT, which=shutil.which):
     local = Path(repo_root) / "dependencies" / "ffmpeg" / "ffprobe.exe"
     if local.exists():
@@ -432,7 +452,9 @@ def build_parser():
 def main(argv=None, run=None, ffmpeg=None, ffprobe=None):
     args = build_parser().parse_args(argv)
     run = run or default_run
-    ffmpeg = ffmpeg or find_ffmpeg()
+    if ffmpeg is None:
+        ffmpeg = find_ffmpeg()
+        freshen(ffmpeg)
     ffprobe = ffprobe or find_ffprobe()
     if not ffmpeg:
         print("ERROR: ffmpeg not found (dependencies/ffmpeg/ffmpeg.exe or PATH)", file=sys.stderr)

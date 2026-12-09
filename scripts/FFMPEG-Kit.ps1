@@ -891,11 +891,23 @@ function Find-InDir([string]$Dir, [string]$Name) {
     if ($r) { return $r.FullName }; return $null
 }
 
+# Starts ffkit_update.py --check hidden and detached so a stale kit ffmpeg gets updated in the
+# background. Never waits and never fails the run: no Python or any error just skips the check.
+function Start-FreshnessCheck {
+    try {
+        $updater = Join-Path $ScriptDir "ffkit_update.py"
+        $py = Get-Command "python" -ErrorAction SilentlyContinue
+        if (-not $py -or -not (Test-Path $updater)) { return }
+        Start-Process -FilePath $py.Source -ArgumentList @("`"$updater`"", "--check", "--dir", "`"$FfmpegDir`"") -WindowStyle Hidden -ErrorAction Stop | Out-Null
+    } catch { }
+}
+
 $ffmpegExe = $null; $ffprobeExe = $null
 
 if (Test-Path $FfmpegDir) {
     $ffmpegExe  = Find-InDir $FfmpegDir "ffmpeg.exe"
     $ffprobeExe = Find-InDir $FfmpegDir "ffprobe.exe"
+    if ($ffmpegExe) { Start-FreshnessCheck }
 }
 if (-not $ffmpegExe) {
     $sysFF = Get-Command "ffmpeg"  -ErrorAction SilentlyContinue
