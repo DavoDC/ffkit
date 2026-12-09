@@ -1,3 +1,4 @@
+import hashlib
 import json
 import os
 import shutil
@@ -21,13 +22,16 @@ class Fake:
     """Injectable network/process boundary. Records every call, never touches the network."""
 
     def __init__(self, latest="9.0.2", installed="8.1.1", download_error=None, extract_error=None,
-                 smoke=(True, "9.0.2"), replace_errors=()):
+                 smoke=(True, "9.0.2"), replace_errors=(), checksum=None):
         self.latest = latest
         self.installed = installed
         self.download_error = download_error
         self.extract_error = extract_error
         self.smoke_result = smoke
         self.replace_errors = list(replace_errors)
+        # Official SHA-256 the fake publishes: matches what _download writes unless a test overrides it.
+        self.checksum = checksum if checksum is not None else hashlib.sha256(b"partial-zip").hexdigest()
+        self.checksum_urls = []
         self.calls = []
         self.spawned = []
         self.clock = NOW
@@ -35,6 +39,7 @@ class Fake:
     def deps(self):
         return up.Deps(
             latest_version=self._latest,
+            checksum=self._checksum,
             download=self._download,
             extract=self._extract,
             smoke=self._smoke,
@@ -47,6 +52,13 @@ class Fake:
     def _latest(self):
         self.calls.append("latest")
         return self.latest
+
+    def _checksum(self, url):
+        self.calls.append("checksum")
+        self.checksum_urls.append(url)
+        if isinstance(self.checksum, Exception):
+            raise self.checksum
+        return self.checksum
 
     def _download(self, url, dest):
         self.calls.append("download")
