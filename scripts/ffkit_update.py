@@ -16,6 +16,7 @@ Usage:
 
 import argparse
 import atexit
+import hashlib
 import json
 import os
 import re
@@ -41,6 +42,8 @@ LOCK_STALE_SECONDS = 3600
 EXE_NAME = "ffmpeg.exe"
 RELEASE_VERSION_URL = "https://www.gyan.dev/ffmpeg/builds/release-version"
 DOWNLOAD_URL = "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip"
+# gyan.dev publishes the official SHA-256 of each build beside it (bare hex). No checksum, no update.
+CHECKSUM_URL = DOWNLOAD_URL + ".sha256"
 USER_AGENT = "ffkit-updater"
 
 
@@ -76,6 +79,7 @@ class Paths:
 class Deps:
     """Every network and process boundary. Tests inject fakes; nothing else touches the outside world."""
     latest_version: Callable[[], Optional[str]]
+    checksum: Callable[[str], Optional[str]]
     download: Callable[[str, Path], None]
     extract: Callable[[Path, Path], None]
     smoke: Callable[[Path], tuple]
@@ -106,6 +110,35 @@ def fetch_latest_version():
             return parse_version(resp.read().decode("utf-8", "replace"))
     except Exception:
         return None
+
+
+def parse_sha256(text):
+    """The 64-char hex digest at the start of a .sha256 file (lowercased), or None if it is not one."""
+    if not text:
+        return None
+    parts = str(text).strip().split()
+    if not parts:
+        return None
+    digest = parts[0].lower()
+    return digest if re.fullmatch(r"[0-9a-f]{64}", digest) else None
+
+
+def fetch_checksum(url):
+    """Official SHA-256 for the archive at url, from url + '.sha256'. None on any failure (caller fails closed)."""
+    try:
+        req = urllib.request.Request(url + ".sha256", headers={"User-Agent": USER_AGENT})
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            return parse_sha256(resp.read(4096).decode("utf-8", "replace"))
+    except Exception:
+        return None
+
+
+def file_sha256(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1024 * 1024), b""):
+            h.update(chunk)
+    return h.hexdigest()
 
 
 def download_file(url, dest):
@@ -178,7 +211,7 @@ def spawn_detached(argv):
 
 
 def real_deps():
-    return Deps(latest_version=fetch_latest_version, download=download_file, extract=extract_bin, smoke=smoke_test,
+    return Deps(latest_version=fetch_latest_version, checksum=fetch_checksum, download=download_file, extract=extract_bin, smoke=smoke_test,
                 installed_version=installed_version, replace=os.replace, now=time.time, spawn=spawn_detached)
 
 
@@ -411,9 +444,22 @@ def _fetch_and_stage(paths, deps, state):
     state.update(latest=latest, current=current)
     if current == latest:
         return "up_to_date"
+    # Fail closed: without the official checksum nothing is downloaded and the live binary stays.
+    try:
+        expected = parse_sha256(deps.checksum(DOWNLOAD_URL))
+    except Exception:
+        expected = None
+    if not expected:
+        log(paths, f"EVENT=update_rejected reason='checksum unavailable' kept={EXE_NAME}", deps.now)
+        return "checksum_unavailable"
     _remove_tree(paths.new)
     try:
         deps.download(DOWNLOAD_URL, paths.zip)
+        actual = file_sha256(paths.zip)
+        if actual != expected:
+            log(paths, f"EVENT=update_rejected reason='checksum mismatch' expected={expected} got={actual} "
+                       f"kept={EXE_NAME}", deps.now)
+            return "checksum_mismatch"
         deps.extract(paths.zip, paths.new)
     except Exception as exc:
         log(paths, f"EVENT=update_rejected reason={'download failed ' + repr(exc)!r} kept={EXE_NAME}", deps.now)

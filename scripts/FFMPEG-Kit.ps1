@@ -930,30 +930,32 @@ if (-not $ffmpegExe) {
         if ($curlExe) { & $curlExe.Source -L --fail -o $Dest $Url 2>$null; return $LASTEXITCODE -eq 0 }
         try { Invoke-WebRequest -Uri $Url -OutFile $Dest -UseBasicParsing; return $true } catch { return $false }
     }
-    function Get-LatestAssetUrl([string]$Repo, [string]$NamePattern) {
-        $api = "https://api.github.com/repos/$Repo/releases/latest"
-        try {
-            $json = if ($curlExe) { & $curlExe.Source -s -L --fail $api } else { (Invoke-WebRequest -Uri $api -UseBasicParsing).Content }
-            $asset = ($json | ConvertFrom-Json).assets | Where-Object { $_.name -match $NamePattern } | Select-Object -First 1
-            if ($asset) { return $asset.browser_download_url }
-        } catch {}
-        return $null
+    function Confirm-ArchiveHash([string]$Path, [string]$ShaText) {
+        # $ShaText is gyan.dev's <archive>.sha256 (bare hex, maybe a filename after it). Fails closed.
+        if (-not $ShaText) { return $false }
+        $expected = ($ShaText.Trim() -split '\s+')[0]
+        if ($expected -notmatch '^[0-9a-fA-F]{64}$') { return $false }
+        $actual = (Get-FileHash -Path $Path -Algorithm SHA256).Hash
+        return ($actual -ieq $expected)
     }
-    # GyanD/codexffmpeg mirrors gyan.dev's small "essentials" build (~32 MB, includes libx264) as a
-    # GitHub release - same small size, GitHub's fast CDN instead of gyan.dev's slow server.
+    # One source, the same one ffkit_update.py uses: gyan.dev's "essentials" build, verified
+    # against the SHA-256 gyan.dev publishes beside it. No checksum or a mismatch installs nothing.
     $ext = if ($7zExe) { "7z" } else { "zip" }
     $arch = Join-Path $FfmpegDir "ffmpeg-dl.$ext"
-    Write-Host "  Downloading from GitHub mirror (GyanD/codexffmpeg essentials, ~32 MB)..."
+    $url = "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.$ext"
+    Write-Host "  Downloading from gyan.dev (essentials build)..."
     $dlStart = Get-Date
-    $assetUrl = Get-LatestAssetUrl "GyanD/codexffmpeg" "essentials_build\.$ext$"
-    $ok = $false
-    if ($assetUrl) { $ok = Get-File $assetUrl $arch }
-    if (-not $ok) {
-        Write-Host "  GitHub mirror unavailable - falling back to gyan.dev (slower)..."
-        $arch = Join-Path $FfmpegDir "ffmpeg-dl.$ext"
-        $ok = Get-File "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.$ext" $arch
+    $ok = Get-File $url $arch
+    if (-not $ok) { Write-Host "ERROR: could not download FFmpeg from gyan.dev."; Stop-Transcript | Out-Null; exit 1 }
+    $shaFile = "$arch.sha256"
+    $shaText = $null
+    if (Get-File "$url.sha256" $shaFile) { $shaText = Get-Content -Raw -Path $shaFile -ErrorAction SilentlyContinue }
+    Remove-Item -Path $shaFile -Force -ErrorAction SilentlyContinue
+    if (-not (Confirm-ArchiveHash $arch $shaText)) {
+        Write-Host "ERROR: the FFmpeg download failed its SHA-256 check (or no checksum was published). Nothing was installed."
+        Remove-Item -Path $arch -Force -ErrorAction SilentlyContinue
+        Stop-Transcript | Out-Null; exit 1
     }
-    if (-not $ok) { Write-Host "ERROR: could not download FFmpeg from any source."; Stop-Transcript | Out-Null; exit 1 }
     $dlSecs = [math]::Round(((Get-Date) - $dlStart).TotalSeconds, 1)
     Write-Host "  Download took: ${dlSecs}s"
     $extractDir = Join-Path $FfmpegDir "_extract"
@@ -961,11 +963,11 @@ if (-not $ffmpegExe) {
         & $7zExe x $arch "-o$extractDir" -y | Out-Null
         $extractExit = $LASTEXITCODE
     } else {
-        Expand-Archive -Path $arch -DestinationPath $extractDir -Force
-        $extractExit = 0
+        try { Expand-Archive -Path $arch -DestinationPath $extractDir -Force -ErrorAction Stop; $extractExit = 0 }
+        catch { $extractExit = 1 }
     }
     $ProgressPreference = $oldProgressPref
-    if ($extractExit -ne 0) { Write-Host "ERROR: 7z extraction failed (exit $extractExit)."; Stop-Transcript | Out-Null; exit 1 }
+    if ($extractExit -ne 0) { Write-Host "ERROR: FFmpeg extraction failed (exit $extractExit)."; Stop-Transcript | Out-Null; exit 1 }
     # Flatten: move bin/ contents straight into $FfmpegDir, discard the rest (docs/license/src not needed).
     $binDir = Find-InDir $extractDir "ffmpeg.exe" | Split-Path -Parent
     Get-ChildItem -Path $binDir | Move-Item -Destination $FfmpegDir -Force

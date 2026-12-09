@@ -93,5 +93,5 @@ Example: `.\FFMPEG-Kit.ps1 -InputFiles "video.mp4" -Action trim -ClipArgs "20:55
 | `scripts/FFMPEG-Kit.ps1` | Unified tool: compress / landscape blur-fill / remove black bars / trim clip(s) / merge files |
 | `dependencies/ffmpeg/` | FFmpeg binary (gitignored) |
 | `scripts/vidtools.py` | Generic ffmpeg/ffprobe helper: black detection, scene times, contact sheet, black trim |
-| `scripts/ffkit_update.py` | Background updater: 24h check, download to `ffmpeg.new/`, `-version` smoke test, old kept in `ffmpeg.previous/`, per-file `os.replace` |
+| `scripts/ffkit_update.py` | Background updater: 24h check, official SHA-256 from gyan.dev's `.sha256` (none or mismatch = fail closed, binary kept), download to `ffmpeg.new/`, `-version` smoke test, old kept in `ffmpeg.previous/`, per-file `os.replace` |
 | `data/logs/` | Timestamped logs from each run |
