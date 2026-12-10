@@ -73,13 +73,9 @@ The reverse is allowed: this repo's README lists consuming repos, but ONLY ones 
 ## Trim efficiency: fast (stream copy) vs precise (re-encode)
 
 `-Action trim` defaults to `-TrimMode fast`: input-seek (`-ss` before `-i`) + `-c copy`, no re-encode.
-For a simple cut (e.g. "give me everything from 20:55 onward" on a large file) this takes seconds,
-not minutes, because no frames are decoded/encoded - the container is just re-muxed. Cut lands on
-the nearest keyframe at/before the requested time (usually within ~1-2s), not frame-exact.
+For a simple cut (e.g. "give me everything from 20:55 onward" on a large file) this takes seconds, not minutes, because no frames are decoded/encoded - the container is just re-muxed. Cut lands on the nearest keyframe at/before the requested time (usually within ~1-2s), not frame-exact.
 
-Use `-TrimMode precise` only when the cut point must be frame-exact (e.g. trimming mid-scene for a
-highlight reel) - it re-encodes with libx265, which is much slower on large files since ffmpeg has
-to decode from the start of the file to seek accurately.
+Use `-TrimMode precise` only when the cut point must be frame-exact (e.g. trimming mid-scene for a highlight reel) - it re-encodes with libx265, which is much slower on large files since ffmpeg has to decode from the start of the file to seek accurately.
 
 Blank end in `-ClipArgs` (e.g. `"20:55-"`) trims to end of file - no need to know/pass the duration.
 

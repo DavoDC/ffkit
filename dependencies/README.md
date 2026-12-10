@@ -4,8 +4,7 @@ This folder holds the FFmpeg binary. It is gitignored - populated automatically 
 
 **Do not commit binaries here.**
 
-When you run any ffkit tool for the first time, FFmpeg is downloaded here automatically.
-To use a system FFmpeg instead, ensure `ffmpeg` is on your PATH - the tools check PATH first.
+When you run any ffkit tool for the first time, FFmpeg is downloaded here automatically. To use a system FFmpeg instead, ensure `ffmpeg` is on your PATH - the tools check PATH first.
 
 ## Manual install
 
