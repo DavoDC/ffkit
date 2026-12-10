@@ -7,8 +7,9 @@ import sys
 import tempfile
 import threading
 import unittest
+import urllib.error
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 sys.path.insert(0, str(Path(__file__).parent.parent / "scripts"))
 import ffkit_update as up
@@ -476,6 +477,85 @@ class TestExtract(unittest.TestCase):
                 z.writestr("x/bin/other.exe", b"A")
             with self.assertRaises(ValueError):
                 up.extract_bin(zpath, Path(tmp) / "out")
+
+
+def _fake_urlopen(chunks=(), headers=None):
+    """A urlopen stand-in: `with urlopen(...) as resp` yields a response whose read() returns chunks in order."""
+    resp = MagicMock()
+    resp.read.side_effect = list(chunks)
+    resp.headers = headers if headers is not None else {}
+    cm = MagicMock()
+    cm.__enter__.return_value = resp
+    cm.__exit__.return_value = False
+    return MagicMock(return_value=cm)
+
+
+class TestNetworkAndSmokeHelpers(unittest.TestCase):
+    def test_fetch_latest_version_parses_body(self):
+        resp_body = _fake_urlopen(chunks=[b"7.1.1", b""])
+        with patch("urllib.request.urlopen", resp_body):
+            version = up.fetch_latest_version()
+        self.assertEqual(version, up.parse_version("7.1.1"))
+        self.assertEqual(version, "7.1.1")
+
+    def test_fetch_latest_version_returns_none_on_error(self):
+        with patch("urllib.request.urlopen", side_effect=urllib.error.URLError("down")):
+            self.assertIsNone(up.fetch_latest_version())
+
+    def test_download_file_writes_all_bytes_when_length_matches(self):
+        fake = _fake_urlopen(chunks=[b"ab", b"cd", b""], headers={"Content-Length": "4"})
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = Path(tmp) / "f.bin"
+            with patch("urllib.request.urlopen", fake):
+                up.download_file("https://example.invalid/f.bin", dest)
+            self.assertEqual(dest.read_bytes(), b"abcd")
+
+    def test_download_file_raises_on_truncated_body(self):
+        fake = _fake_urlopen(chunks=[b"ab", b"cd", b""], headers={"Content-Length": "10"})
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = Path(tmp) / "f.bin"
+            with patch("urllib.request.urlopen", fake):
+                with self.assertRaises(IOError) as ctx:
+                    up.download_file("https://example.invalid/f.bin", dest)
+            self.assertIn("truncated", str(ctx.exception))
+
+    def test_download_file_creates_missing_parent_dirs(self):
+        fake = _fake_urlopen(chunks=[b"x", b""], headers={})
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = Path(tmp) / "a" / "b" / "f.bin"
+            with patch("urllib.request.urlopen", fake):
+                up.download_file("https://example.invalid/f.bin", dest)
+            self.assertTrue(dest.exists())
+            self.assertEqual(dest.read_bytes(), b"x")
+
+    def test_smoke_test_false_when_run_raises(self):
+        with patch("subprocess.run", side_effect=FileNotFoundError("no such file")):
+            ok, detail = up.smoke_test(Path("ffmpeg.exe"))
+        self.assertFalse(ok)
+        self.assertIn("FileNotFoundError", detail)
+
+    def test_smoke_test_false_on_nonzero_exit(self):
+        proc = MagicMock(returncode=1, stdout="ffmpeg version 7.1.1 Copyright\n", stderr="")
+        with patch("subprocess.run", return_value=proc):
+            ok, detail = up.smoke_test(Path("ffmpeg.exe"))
+        self.assertFalse(ok)
+        self.assertIn("exit 1", detail)
+
+    def test_smoke_test_false_when_banner_missing(self):
+        proc = MagicMock(returncode=0, stdout="hello\n", stderr="")
+        with patch("subprocess.run", return_value=proc):
+            ok, detail = up.smoke_test(Path("ffmpeg.exe"))
+        self.assertFalse(ok)
+        self.assertIn("hello", detail)
+
+    def test_smoke_test_true_returns_parsed_version(self):
+        first = "ffmpeg version 7.1.1 Copyright (c) 2000-2026 the FFmpeg developers"
+        proc = MagicMock(returncode=0, stdout=first + "\nbuilt with gcc\n", stderr="")
+        with patch("subprocess.run", return_value=proc):
+            ok, version = up.smoke_test(Path("ffmpeg.exe"))
+        self.assertTrue(ok)
+        self.assertEqual(version, up.parse_version(first))
+        self.assertEqual(version, "7.1.1")
 
 
 if __name__ == "__main__":
