@@ -363,6 +363,9 @@ def cmd_edit(args, run, ffmpeg, ffprobe):
         raise ToolError(f"invalid range {a:.3f}-{b:.3f} for duration {total:.3f}")
     trimmed = start is not None or end is not None
     out_dur = b - a
+    for name, fade in (("--fade-in", args.fade_in), ("--fade-out", args.fade_out)):
+        if fade is not None and not (0 <= fade <= out_dur):
+            raise ToolError(f"{name} {fade:g}s must be between 0 and the output duration {out_dur:.3f}s")
     if args.target_lufs is not None:
         lufs, peak = measure_loudness(run, ffmpeg, args.video, start, end)
         gain = gain_for_target(lufs, peak, args.target_lufs)

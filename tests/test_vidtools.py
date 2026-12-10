@@ -367,6 +367,35 @@ def test_edit_refuses_when_nothing_to_do(tmp_path, capsys):
     assert code == 1
 
 
+def test_edit_refuses_fade_out_longer_than_clip(tmp_path, capsys):
+    fake = Fake(probes=["60.0\n", "3.0\n"])
+    code, out = run_main(["edit", "in.mp4", str(tmp_path / "v.mp4"), "--start", "0", "--end", "3",
+                          "--fade-out", "5"], fake, capsys)
+    assert code == 1
+    assert len(fake.calls) == 1
+
+
+def test_edit_refuses_fade_in_longer_than_clip(tmp_path, capsys):
+    fake = Fake(probes=["2.0\n", "2.0\n"])
+    code, out = run_main(["edit", "in.mp4", str(tmp_path / "v.mp4"), "--fade-in", "4"], fake, capsys)
+    assert code == 1
+    assert len(fake.calls) == 1
+
+
+def test_edit_refuses_negative_fade(tmp_path, capsys):
+    fake = Fake(probes=["60.0\n", "60.0\n"])
+    code, out = run_main(["edit", "in.mp4", str(tmp_path / "v.mp4"), "--fade-out", "-2"], fake, capsys)
+    assert code == 1
+    assert len(fake.calls) == 1
+
+
+def test_edit_accepts_fade_equal_to_clip(tmp_path, capsys):
+    fake = Fake(probes=["3.0\n", "3.0\n"])
+    code, out = run_main(["edit", "in.mp4", str(tmp_path / "v.mp4"), "--fade-out", "3"], fake, capsys)
+    assert code == 0
+    assert "fade=t=out:st=0.000:d=3" == fake.calls[1][fake.calls[1].index("-vf") + 1]
+
+
 def test_edit_target_lufs_measures_then_applies_gain(tmp_path, capsys):
     fake = Fake(stderr=EBUR128_STDERR, probes=["60.0\n", "60.0\n"])
     out_path = tmp_path / "v.mp4"
