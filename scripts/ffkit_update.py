@@ -365,6 +365,10 @@ def _staged_names(paths):
 def _rollback(paths, deps, swapped):
     for name in reversed(swapped):
         try:
+            if not (paths.previous / name).exists():
+                # new in this release: there is no old copy, so rollback means removing it
+                (paths.live / name).unlink()
+                continue
             tmp = paths.live / (name + ".rollback")
             shutil.copy2(paths.previous / name, tmp)
             deps.replace(tmp, paths.live / name)

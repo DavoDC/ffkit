@@ -319,6 +319,27 @@ class TestRunUpdate(Base):
         self.assert_live_is_old()
         self.assertFalse(self.paths.new.exists())
 
+    def test_rollback_removes_a_file_that_had_no_old_copy(self):
+        # ffplay.exe is new in this release (absent from live and so from .previous); it swaps in second,
+        # the third swap fails, and rollback must remove it rather than leave a new-only file behind.
+        (self.live_dir / "ffplay.exe").unlink()
+        deps = self.fake.deps()
+        real = deps.replace
+        state = {"n": 0}
+
+        def flaky(src, dst):
+            state["n"] += 1
+            if state["n"] == 3:
+                raise OSError("disk error")
+            real(src, dst)
+
+        deps.replace = flaky
+        self.assertEqual(up.run_update(self.paths, deps), "swap_failed")
+        self.assertFalse((self.live_dir / "ffplay.exe").exists())
+        for name in ("ffmpeg.exe", "ffprobe.exe"):
+            self.assertEqual((self.live_dir / name).read_bytes(), b"OLD-" + name.encode())
+        self.assertNotIn("rollback_failed", self.paths.log.read_text() if self.paths.log.exists() else "")
+
     def test_first_file_failing_with_other_error_cleans_up(self):
         self.fake.replace_errors = [OSError("disk full")]
         self.assertEqual(up.run_update(self.paths, self.fake.deps()), "swap_failed")
